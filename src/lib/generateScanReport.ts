@@ -187,7 +187,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
     const altLines = clause.suggestedAlternative
       ? wrapText(doc, `"${clause.suggestedAlternative}"`, contentWidth - 18)
       : [];
-    const safeTitle = sanitizeForPdf(clause.title);
+    const safeTitle = clause.title ?? "";
     const estimatedHeight = 18 + textLines.length * 3.8 + explanationLines.length * 3.8 + (altLines.length > 0 ? altLines.length * 3.8 + 14 : 0);
 
     y = checkPageBreak(doc, y, estimatedHeight, margin);
