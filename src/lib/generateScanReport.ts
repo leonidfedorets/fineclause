@@ -1,5 +1,35 @@
 import jsPDF from "jspdf";
 
+const fontCache: Record<string, string> = {};
+
+async function fetchFontBase64(url: string): Promise<string> {
+  if (fontCache[url]) return fontCache[url];
+  const response = await fetch(url);
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  fontCache[url] = btoa(binary);
+  return fontCache[url];
+}
+
+async function registerNotoSans(doc: jsPDF): Promise<void> {
+  const fonts = [
+    { file: "/fonts/NotoSans-Regular.ttf", name: "NotoSans", style: "normal" },
+    { file: "/fonts/NotoSans-Bold.ttf", name: "NotoSans", style: "bold" },
+    { file: "/fonts/NotoSans-Italic.ttf", name: "NotoSans", style: "italic" },
+  ];
+  for (const { file, name, style } of fonts) {
+    const b64 = await fetchFontBase64(file);
+    const fileName = file.split("/").pop()!;
+    doc.addFileToVFS(fileName, b64);
+    doc.addFont(fileName, name, style);
+  }
+}
+
 interface RiskClause {
   title: string;
   text: string;
@@ -38,37 +68,8 @@ const riskLabelMap = {
   danger: "HIGH RISK",
 };
 
-/**
- * Strip characters that jsPDF's built-in Helvetica font cannot render.
- * Helvetica supports the Latin-1 supplement (U+0000–U+00FF) only.
- * Anything outside that range (Cyrillic, Arabic, CJK, emoji, etc.)
- * will appear as garbage boxes — replace them with a readable fallback.
- */
-function sanitizeForPdf(text: string): string {
-  if (!text) return "";
-  return (
-    text
-      // Replace common typographic chars with ASCII equivalents
-      .replace(/[‘’]/g, "'")
-      .replace(/[“”]/g, '"')
-      .replace(/[–—]/g, "-")
-      .replace(/…/g, "...")
-      .replace(/©/g, "(c)")
-      .replace(/®/g, "(R)")
-      .replace(/™/g, "(TM)")
-      .replace(/€/g, "EUR")
-      .replace(/£/g, "GBP")
-      // Emoji & symbols → [icon]
-      .replace(/[\u{1F000}-\u{1FFFF}]/gu, "[icon]")
-      .replace(/[☀-⟿]/g, "")
-      // Strip everything outside Latin-1 (U+0100 and above that wasn't caught)
-      .replace(/[^\x00-\xFF]/g, "?")
-      .trim()
-  );
-}
-
 function wrapText(doc: jsPDF, text: string, maxWidth: number): string[] {
-  return doc.splitTextToSize(sanitizeForPdf(text), maxWidth) as string[];
+  return doc.splitTextToSize(text ?? “”, maxWidth) as string[];
 }
 
 function checkPageBreak(doc: jsPDF, y: number, needed: number, margin: number): number {
@@ -81,6 +82,7 @@ function checkPageBreak(doc: jsPDF, y: number, needed: number, margin: number): 
 
 export async function generateScanReport(results: AnalysisResult): Promise<void> {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  await registerNotoSans(doc);
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 20;
   const contentWidth = pageWidth - margin * 2;
@@ -99,18 +101,18 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
   doc.rect(0, 0, pageWidth, 48, "F");
 
   doc.setTextColor(...COLORS.white);
-  doc.setFont("helvetica", "bold");
+  doc.setFont("NotoSans", "bold");
   doc.setFontSize(22);
   doc.text("FineClause", margin, 18);
 
   doc.setFontSize(10);
-  doc.setFont("helvetica", "normal");
+  doc.setFont("NotoSans", "normal");
   doc.text("Contract Risk Report", margin, 26);
 
   doc.setFontSize(8);
   doc.setTextColor(180, 178, 174);
   doc.text(`Generated ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}`, margin, 34);
-  doc.text(sanitizeForPdf(results.documentType), margin, 40);
+  doc.text(results.documentType ?? "", margin, 40);
 
   y = 58;
 
@@ -126,7 +128,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
   doc.setLineWidth(1.5);
   doc.circle(circleX, circleY, 12);
   doc.setTextColor(...scoreColor);
-  doc.setFont("helvetica", "bold");
+  doc.setFont("NotoSans", "bold");
   doc.setFontSize(18);
   doc.text(String(overallScore), circleX, circleY + 1, { align: "center", baseline: "middle" });
 
@@ -137,7 +139,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
 
   // Risk counts
   doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
+  doc.setFont("NotoSans", "normal");
   const countsY = y + 22;
   let cx = margin + 36;
 
@@ -158,9 +160,9 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
 
   // ── Summary ──
   doc.setTextColor(...COLORS.muted);
-  doc.setFont("helvetica", "normal");
+  doc.setFont("NotoSans", "normal");
   doc.setFontSize(9);
-  const summaryLines = wrapText(doc, results.summary, contentWidth); // wrapText calls sanitizeForPdf internally
+  const summaryLines = wrapText(doc, results.summary, contentWidth);
   doc.text(summaryLines, margin, y);
   y += summaryLines.length * 4.5 + 8;
 
@@ -172,7 +174,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
 
   // ── Clause Breakdown Header ──
   doc.setTextColor(...COLORS.ink);
-  doc.setFont("helvetica", "bold");
+  doc.setFont("NotoSans", "bold");
   doc.setFontSize(13);
   doc.text("Clause Breakdown", margin, y);
   y += 10;
@@ -197,7 +199,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
 
     // Title + badge
     doc.setTextColor(...COLORS.ink);
-    doc.setFont("helvetica", "bold");
+    doc.setFont("NotoSans", "bold");
     doc.setFontSize(10);
     doc.text(safeTitle, margin + 6, y + 5);
 
@@ -205,7 +207,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
     const badge = riskLabelMap[clause.risk];
     const badgeX = margin + 6 + doc.getTextWidth(safeTitle) + 4;
     doc.setFontSize(7);
-    doc.setFont("helvetica", "bold");
+    doc.setFont("NotoSans", "bold");
     const badgeWidth = doc.getTextWidth(badge) + 6;
     doc.setFillColor(...riskColor);
     doc.roundedRect(badgeX, y + 1, badgeWidth, 5.5, 1, 1, "F");
@@ -216,14 +218,14 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
 
     // Quoted text
     doc.setTextColor(...COLORS.muted);
-    doc.setFont("helvetica", "italic");
+    doc.setFont("NotoSans", "italic");
     doc.setFontSize(8);
     doc.text(textLines, margin + 6, clauseY);
     clauseY += textLines.length * 3.8 + 3;
 
     // Explanation
     doc.setTextColor(...COLORS.ink);
-    doc.setFont("helvetica", "normal");
+    doc.setFont("NotoSans", "normal");
     doc.setFontSize(8.5);
     doc.text(explanationLines, margin + 6, clauseY);
     clauseY += explanationLines.length * 3.8 + 2;
@@ -235,12 +237,12 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
       doc.roundedRect(margin + 6, clauseY - 3, contentWidth - 12, altLines.length * 3.8 + 10, 2, 2, "F");
 
       doc.setTextColor(...COLORS.accent);
-      doc.setFont("helvetica", "bold");
+      doc.setFont("NotoSans", "bold");
       doc.setFontSize(7.5);
       doc.text(">> SUGGESTED ALTERNATIVE", margin + 10, clauseY + 2);
 
       doc.setTextColor(...COLORS.ink);
-      doc.setFont("helvetica", "italic");
+      doc.setFont("NotoSans", "italic");
       doc.setFontSize(8);
       doc.text(altLines, margin + 10, clauseY + 7);
       clauseY += altLines.length * 3.8 + 12;
@@ -255,7 +257,7 @@ export async function generateScanReport(results: AnalysisResult): Promise<void>
   doc.setLineWidth(0.3);
   doc.line(margin, footerY - 4, pageWidth - margin, footerY - 4);
   doc.setTextColor(...COLORS.muted);
-  doc.setFont("helvetica", "normal");
+  doc.setFont("NotoSans", "normal");
   doc.setFontSize(7);
   doc.text("This report is AI-generated and does not constitute legal advice. Consult a qualified attorney for professional guidance.", margin, footerY);
   doc.text("FineClause — fineclause.com", pageWidth - margin, footerY, { align: "right" });

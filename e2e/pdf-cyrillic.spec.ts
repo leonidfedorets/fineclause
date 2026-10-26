@@ -94,7 +94,8 @@ test.describe("PDF report – Cyrillic / NotoSans font", () => {
 
   test("downloaded PDF embeds NotoSans font (no Cyrillic ?????)", async ({
     page,
-  }) => {
+  }, testInfo) => {
+    testInfo.setTimeout(180_000);
     const email = process.env.E2E_TEST_EMAIL;
     const password = process.env.E2E_TEST_PASSWORD;
 
@@ -113,61 +114,73 @@ test.describe("PDF report – Cyrillic / NotoSans font", () => {
     await page.goto("/scan");
     await expect(page).toHaveURL(/scan/, { timeout: 10_000 });
 
-    // 3. Write the Ukrainian contract to a temp file and upload it
-    const tmpFile = path.join(os.tmpdir(), `ukrainian-contract-${Date.now()}.txt`);
-    fs.writeFileSync(tmpFile, UKRAINIAN_CONTRACT_TEXT, "utf8");
+    // 3. Switch to "Paste Text" tab (avoids dynamic file-input complexity)
+    await page.getByRole("button", { name: /paste text/i }).click();
 
-    const fileInput = page.locator('input[type="file"]').first();
-    await fileInput.setInputFiles(tmpFile);
+    // 4. Paste Ukrainian contract text
+    const textArea = page.locator("textarea").first();
+    await expect(textArea).toBeVisible({ timeout: 5_000 });
+    await textArea.fill(UKRAINIAN_CONTRACT_TEXT);
 
-    // 4. Accept AI consent checkbox if visible
-    const consentCheckbox = page.locator(
-      'input[type="checkbox"][id*="consent"], label:has-text("AI")'
-    );
-    if (await consentCheckbox.first().isVisible({ timeout: 2_000 }).catch(() => false)) {
-      await consentCheckbox.first().click();
+    // 5. Dismiss cookie consent banner if present (it can overlay the consent checkbox)
+    const acceptCookies = page.getByRole("button", {
+      name: /accept all|essential only/i,
+    });
+    if (await acceptCookies.first().isVisible({ timeout: 3_000 }).catch(() => false)) {
+      await acceptCookies.first().click();
+      // Wait for banner to disappear
+      await acceptCookies.first().waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
     }
 
-    // 5. Click the scan/analyse button
-    const scanBtn = page.getByRole("button", {
-      name: /analyz|scan|check|analyse/i,
-    });
+    // 6. Accept AI consent checkbox (required before scanning) — scroll it into view first
+    const consentCheckbox = page.locator("#scan-consent-ai");
+    await consentCheckbox.scrollIntoViewIfNeeded();
+    await expect(consentCheckbox).toBeVisible({ timeout: 5_000 });
+    const isChecked = await consentCheckbox.isChecked();
+    if (!isChecked) await consentCheckbox.click();
+
+    // 7. Click "Scan for Risks"
+    const scanBtn = page.getByRole("button", { name: /scan for risks/i });
     await expect(scanBtn).toBeEnabled({ timeout: 5_000 });
     await scanBtn.click();
 
-    // 6. Wait for results to appear (AI call can take ~30 s)
-    await expect(
-      page.getByRole("button", { name: /download report/i })
-    ).toBeVisible({ timeout: 90_000 });
+    // 8. Wait for results to appear (AI call can take ~60 s)
+    const downloadBtn = page.getByRole("button", { name: /download report/i });
+    await expect(downloadBtn).toBeVisible({ timeout: 120_000 });
 
-    // 7. Click "Download Report" and capture the PDF download
+    // 9. Dismiss cookie banner again if it reappeared before clicking Download
+    const cookieBanner2 = page.getByRole("button", { name: /accept all|essential only/i });
+    if (await cookieBanner2.first().isVisible({ timeout: 2_000 }).catch(() => false)) {
+      await cookieBanner2.first().click();
+      await cookieBanner2.first().waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+    }
+
+    // 10. Scroll Download Report into view and click — capture the PDF download
+    await downloadBtn.scrollIntoViewIfNeeded();
     const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByRole("button", { name: /download report/i }).click(),
+      page.waitForEvent("download", { timeout: 60_000 }),
+      downloadBtn.click(),
     ]);
 
-    // 8. Save to temp dir
+    // 11. Save to temp dir
     const pdfPath = path.join(os.tmpdir(), `fineclause-report-${Date.now()}.pdf`);
     await download.saveAs(pdfPath);
 
-    // 9. Verify the file exists and is a valid PDF
+    // 12. Verify the file exists and is a valid PDF
     expect(fs.existsSync(pdfPath)).toBe(true);
     const pdfBytes = fs.readFileSync(pdfPath);
-    expect(pdfBytes.length).toBeGreaterThan(10_000); // not empty/corrupt
-    // PDF magic bytes: %PDF
+    expect(pdfBytes.length).toBeGreaterThan(10_000);
     expect(pdfBytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
 
-    // 10. Verify NotoSans font is embedded (font name appears as plain text in PDF structure)
+    // 13. Verify NotoSans font is embedded (font name is plain text in PDF structure)
     const pdfText = pdfBytes.toString("binary");
     expect(pdfText).toContain("NotoSans");
 
-    // 11. Verify no long `?????` sequences (Cyrillic rendered as replacement char)
-    //     Five or more consecutive `?` strongly indicates encoding failure
+    // 14. Verify no long `?????` sequences (Cyrillic rendered as replacement char)
     const questionMarkRuns = (pdfText.match(/\?{5,}/g) ?? []).length;
     expect(questionMarkRuns).toBe(0);
 
-    // Cleanup temp files
-    fs.unlinkSync(tmpFile);
+    // Cleanup
     fs.unlinkSync(pdfPath);
   });
 });
