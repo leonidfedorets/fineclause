@@ -69,7 +69,7 @@ const riskLabelMap = {
 };
 
 function wrapText(doc: jsPDF, text: string, maxWidth: number): string[] {
-  return doc.splitTextToSize(text ?? “”, maxWidth) as string[];
+  return doc.splitTextToSize(text ?? "", maxWidth) as string[];
 }
 
 function checkPageBreak(doc: jsPDF, y: number, needed: number, margin: number): number {
